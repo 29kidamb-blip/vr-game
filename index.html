@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lantern Range</title>
+<meta name="claude:search" content="A target shooting game in 3D with VR headset support. Shoot floating bullseye targets for 30 seconds with a mouse, touch or VR controllers. Night-time carnival shooting gallery look.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--sky:#1b2150;--ink:#fff4d6;--btn:#ffc23d;--on:#1b2150;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--sky);color:var(--ink);font:600 16px system-ui,sans-serif}
+canvas{display:block;touch-action:none;cursor:crosshair}
+#ui{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#hud{flex:1;font-size:20px}
+button{font:inherit;background:var(--btn);color:var(--on);border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+</style>
+</head>
+<body>
+<div id="ui"><div id="hud" aria-live="polite">Press Start, then shoot the targets</div>
+<button id="start">Start</button><button id="vr" disabled>VR not available</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x1b2150);
+const cam=new THREE.PerspectiveCamera(70,1,.1,100);cam.position.set(0,1.6,0);
+const r=new THREE.WebGLRenderer({antialias:true});r.xr.enabled=true;document.body.appendChild(r.domElement);
+function size(){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();r.setSize(innerWidth,innerHeight)}
+addEventListener('resize',size);size();
+const flat=c=>new THREE.MeshBasicMaterial({color:c});
+const floor=new THREE.GridHelper(40,40,0xffc23d,0x4a5290);scene.add(floor);
+for(let i=-10;i<=10;i++){const b=new THREE.Mesh(new THREE.SphereGeometry(.08,8,8),flat(0xffc23d));b.position.set(i*.7,4+Math.abs(i%2)*.2,-9);scene.add(b)}
+
+const targets=[];
+for(let i=0;i<5;i++){
+  const t=new THREE.Group();
+  [[.4,0xe8434f],[.27,0xfff4d6],[.13,0xe8434f]].forEach(([s,c],k)=>{const m=new THREE.Mesh(new THREE.CircleGeometry(s,32),flat(c));m.position.z=k*.01;t.add(m)});
+  scene.add(t);targets.push(t);place(t);
+}
+function place(t){
+  t.position.set((Math.random()-.5)*6,.8+Math.random()*2.2,-4-Math.random()*4);
+  t.userData={x:t.position.x,p:Math.random()*6,s:.6+Math.random()};
+}
+
+let score=0,left=0,best=0,last=0,msg='';
+const hud=document.getElementById('hud');
+const cv=document.createElement('canvas');cv.width=1024;cv.height=128;
+const tex=new THREE.CanvasTexture(cv);tex.minFilter=THREE.LinearFilter;
+const sign=new THREE.Mesh(new THREE.PlaneGeometry(4,.5),new THREE.MeshBasicMaterial({map:tex,transparent:true}));
+sign.position.set(0,3.4,-6);scene.add(sign);
+function show(s){
+  if(s===msg)return;msg=s;hud.textContent=s;
+  const g=cv.getContext('2d');g.clearRect(0,0,1024,128);g.fillStyle='#fff4d6';g.font='bold 54px sans-serif';g.textAlign='center';g.fillText(s,512,80);tex.needsUpdate=true;
+}
+show('Press Start, then shoot the targets');
+function start(){score=0;left=30;document.getElementById('start').textContent='Restart'}
+document.getElementById('start').onclick=start;
+
+let ac;
+function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.15,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.12);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.12)}catch(e){}}
+
+const ray=new THREE.Raycaster();
+function shoot(){
+  beep(180);
+  if(left<=0)return;
+  const hit=ray.intersectObjects(targets,true)[0];
+  if(hit){score+=hit.object.parent.children.indexOf(hit.object)+1;place(hit.object.parent);beep(880)}
+}
+r.domElement.addEventListener('pointerdown',e=>{
+  if(r.xr.isPresenting)return;
+  ray.setFromCamera({x:e.clientX/r.domElement.clientWidth*2-1,y:-(e.clientY-r.domElement.getBoundingClientRect().top)/r.domElement.clientHeight*2+1},cam);
+  shoot();
+});
+
+for(let i=0;i<2;i++){
+  const c=r.xr.getController(i);scene.add(c);
+  const barrel=new THREE.Mesh(new THREE.BoxGeometry(.03,.04,.25),flat(0xffc23d));barrel.position.z=-.08;c.add(barrel);
+  c.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-8)]),new THREE.LineBasicMaterial({color:0x8fa0ff})));
+  c.addEventListener('selectstart',()=>{
+    if(left<=0){start();return}
+    ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
+    ray.ray.direction.set(0,0,-1).transformDirection(c.matrixWorld);
+    shoot();
+  });
+}
+
+const vr=document.getElementById('vr');
+if(navigator.xr)navigator.xr.isSessionSupported('immersive-vr').then(ok=>{if(ok){vr.disabled=false;vr.textContent='Enter VR'}}).catch(()=>{});
+vr.onclick=async()=>{
+  try{
+    r.xr.setReferenceSpaceType('local-floor');
+    await r.xr.setSession(await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']}));
+  }catch(e){show('VR could not start in this window')}
+};
+
+r.setAnimationLoop(ms=>{
+  const dt=Math.min((ms-last)/1000,.1)||0;last=ms;
+  targets.forEach(t=>{t.position.x=t.userData.x+Math.sin(ms/1000*t.userData.s+t.userData.p)*1.2});
+  if(left>0){
+    left-=dt;
+    if(left<=0){best=Math.max(best,score);show(`Time! Score ${score}, best ${best}. Shoot or press Restart`)}
+    else show(`Score ${score}   Time ${Math.ceil(left)}`);
+  }
+  r.render(scene,cam);
+});
+</script>
+</body>
+</html>
